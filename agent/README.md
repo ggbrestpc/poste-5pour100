@@ -149,6 +149,11 @@ et l'envoie à SA Léa. Léa explique et ne peut proposer **que** des réparatio
 | Imprimante par défaut (installée) | utilisateur | `lpoptions -d` |
 | Vider le cache DNS | 🔒 UAC | — |
 | Ouvrir un écran de réglages (liste fermée) | `ms-settings:` | macOS : Réglages Système |
+| Installer / mettre à jour un logiciel de `LOGICIELS` (Firefox, Chrome, Reader, LibreOffice…) | 🔒 winget, identifiant exact, source officielle | — |
+
+« 🧑‍🔧 Appeler un humain » (après un diagnostic, si l'espace a l'assistance dans « Mon forfait ») envoie la
+description, le bilan, la réponse de Léa et l'identifiant de l'agent Tactical RMM du poste au support
+(`/api/agent/assistance`, my5). Rien d'autre ne quitte le poste.
 
 Bilan réel : `cargo test bilan_reel -- --ignored --nocapture`.
 

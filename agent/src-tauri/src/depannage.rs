@@ -206,6 +206,25 @@ pub async fn page(client: &reqwest::Client, u: &url::Url) -> Ligne {
     }
 }
 
+/// Identifiant de l'agent Tactical RMM installé sur ce poste (Windows), pour que le support le retrouve.
+pub fn rmm_agent_id() -> Option<String> {
+    #[cfg(target_os = "windows")]
+    {
+        let out = crate::posture::run_capture("reg", &["query", r"HKLM\SOFTWARE\TacticalRMM", "/v", "AgentId"], Duration::from_secs(10))?.1;
+        return parse_reg_agent_id(&out);
+    }
+    #[allow(unreachable_code)]
+    None
+}
+
+/// Lit « AgentId    REG_SZ    xxxx » dans la sortie de `reg query`.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn parse_reg_agent_id(out: &str) -> Option<String> {
+    let l = out.lines().find(|l| l.trim_start().starts_with("AgentId"))?;
+    let v = l.split_whitespace().last()?;
+    (v.len() >= 8 && v.len() <= 64 && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')).then(|| v.to_string())
+}
+
 /* ------------------------------ Catalogue de réparations ------------------------------ */
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -226,6 +245,8 @@ pub fn catalogue() -> Vec<(&'static str, &'static str, bool)> {
             ("imprimante_defaut", "Choisir l'imprimante par défaut", false),
             ("vider_cache_dns", "Vider le cache DNS (adresses mémorisées)", true),
             ("ouvrir_reglages", "Ouvrir un écran de réglages", false),
+            ("installer", "Installer un logiciel de la liste autorisée", true),
+            ("mettre_a_jour", "Mettre à jour un logiciel de la liste autorisée", true),
         ]
     } else if cfg!(target_os = "macos") {
         vec![
@@ -239,6 +260,26 @@ pub fn catalogue() -> Vec<(&'static str, &'static str, bool)> {
             ("imprimante_defaut", "Choisir l'imprimante par défaut", false),
         ]
     }
+}
+
+/// Logiciels que Léa peut proposer d'installer ou de mettre à jour (Windows, winget, éditeurs officiels).
+/// (identifiant court, nom affiché, identifiant winget exact)
+pub const LOGICIELS: &[(&str, &str, &str)] = &[
+    ("firefox", "Firefox", "Mozilla.Firefox"),
+    ("chrome", "Google Chrome", "Google.Chrome"),
+    ("thunderbird", "Thunderbird", "Mozilla.Thunderbird"),
+    ("acrobat_reader", "Adobe Acrobat Reader", "Adobe.Acrobat.Reader.64-bit"),
+    ("pdf24", "PDF24 Creator", "geeksoftwareGmbH.PDF24Creator"),
+    ("libreoffice", "LibreOffice", "TheDocumentFoundation.LibreOffice"),
+    ("7zip", "7-Zip", "7zip.7zip"),
+    ("vlc", "VLC", "VideoLAN.VLC"),
+    ("notepadpp", "Notepad++", "Notepad++.Notepad++"),
+    ("zoom", "Zoom", "Zoom.Zoom"),
+    ("teams", "Microsoft Teams", "Microsoft.Teams"),
+];
+
+fn logiciel(id: &str) -> Option<&'static (&'static str, &'static str, &'static str)> {
+    LOGICIELS.iter().find(|(i, _, _)| *i == id)
 }
 
 /// Écrans de réglages que Léa peut faire ouvrir.
@@ -300,7 +341,13 @@ pub fn extraire(reponse: &str, imprimantes: &[String]) -> (String, Vec<Reparatio
     for r in &liste {
         let Some(id) = r.get("id").and_then(|v| v.as_str()) else { continue };
         let Some((id, titre, admin)) = cat.iter().find(|(i, _, _)| *i == id) else { continue };
-        let cible = r.get("imprimante").or_else(|| r.get("page")).or_else(|| r.get("cible")).and_then(|v| v.as_str()).map(str::to_string);
+        let cible = r
+            .get("imprimante")
+            .or_else(|| r.get("page"))
+            .or_else(|| r.get("logiciel"))
+            .or_else(|| r.get("cible"))
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
         let description = match *id {
             "imprimante_defaut" => {
                 let Some(n) = cible.as_deref().filter(|n| imprimantes.iter().any(|i| i == n)) else { continue };
@@ -313,6 +360,10 @@ pub fn extraire(reponse: &str, imprimantes: &[String]) -> (String, Vec<Reparatio
                 }
                 format!("Ouvrir les réglages « {libelle} »")
             }
+            "installer" | "mettre_a_jour" => {
+                let Some((_, nom, _)) = cible.as_deref().and_then(logiciel) else { continue };
+                if *id == "installer" { format!("Installer {nom} (version officielle)") } else { format!("Mettre à jour {nom}") }
+            }
             _ => titre.to_string(),
         };
         let cle = format!("{id}|{}", cible.as_deref().unwrap_or(""));
@@ -320,7 +371,7 @@ pub fn extraire(reponse: &str, imprimantes: &[String]) -> (String, Vec<Reparatio
             continue;
         }
         vues.push(cle);
-        let cible = if matches!(*id, "imprimante_defaut" | "ouvrir_reglages") { cible } else { None };
+        let cible = if matches!(*id, "imprimante_defaut" | "ouvrir_reglages" | "installer" | "mettre_a_jour") { cible } else { None };
         out.push(Reparation { id: id.to_string(), cible, description, admin: *admin });
         if out.len() >= MAX_REPARATIONS {
             break;
@@ -342,6 +393,17 @@ pub fn script_windows(r: &Reparation) -> Option<String> {
         "vider_file_impression" => "Stop-Service Spooler -Force; Remove-Item \"$env:SystemRoot\\System32\\spool\\PRINTERS\\*\" -Force -ErrorAction SilentlyContinue; Start-Service Spooler".to_string(),
         "relancer_impression" => "Restart-Service Spooler -Force".to_string(),
         "vider_cache_dns" => "Clear-DnsClientCache".to_string(),
+        "installer" | "mettre_a_jour" => {
+            let (_, _, winget_id) = logiciel(r.cible.as_deref()?)?;
+            let verbe = if r.id == "installer" { "install" } else { "upgrade" };
+            // Identifiant exact d'une liste fermée, source officielle winget, sans question.
+            format!(
+                "$w = (Get-Command winget -ErrorAction SilentlyContinue).Source; if (-not $w) {{ $w = Get-ChildItem \"$env:ProgramFiles\\WindowsApps\\Microsoft.DesktopAppInstaller_*\\winget.exe\" -ErrorAction SilentlyContinue | Select-Object -Last 1 -ExpandProperty FullName }}; \
+if (-not $w) {{ exit 3 }}; & $w {verbe} --id {} --exact --source winget --silent --accept-package-agreements --accept-source-agreements --disable-interactivity; \
+if ($LASTEXITCODE -in @(-1978335189, -1978335135)) {{ exit 0 }}; exit $LASTEXITCODE",
+                ps_quote(winget_id)
+            )
+        }
         "imprimante_defaut" => {
             let n = r.cible.as_deref()?;
             if !crate::inventaire::safe_printer_name(n) {
@@ -380,7 +442,11 @@ pub fn faire(r: &Reparation) -> Result<String, String> {
                 .and_then(|(c, _)| c)
                 .ok_or("La réparation n'a pas répondu.")?
         };
-        return if code == 0 { Ok(format!("Fait : {}", r.description)) } else { Err(format!("Échec (code {code}).")) };
+        return match code {
+            0 => Ok(format!("Fait : {}", r.description)),
+            3 => Err("Le gestionnaire d'applications de Windows (winget) est absent de ce poste.".to_string()),
+            _ => Err(format!("Échec (code {code}).")),
+        };
     }
     #[allow(unreachable_code)]
     {
@@ -412,6 +478,7 @@ pub fn message_pour_lea(description: &str, bilan: &str) -> String {
             let extra = match *id {
                 "imprimante_defaut" => ", \"imprimante\": \"nom exact\"".to_string(),
                 "ouvrir_reglages" => format!(", \"page\": \"{}\"", PAGES.iter().map(|(p, _)| *p).collect::<Vec<_>>().join("|")),
+                "installer" | "mettre_a_jour" => format!(", \"logiciel\": \"{}\"", LOGICIELS.iter().map(|(l, _, _)| *l).collect::<Vec<_>>().join("|")),
                 _ => String::new(),
             };
             format!("- {{\"id\": \"{id}\"{extra}}} : {t}{}", if *admin { " (accord administrateur)" } else { "" })
@@ -486,6 +553,25 @@ mod tests {
         assert!(s.starts_with("$n = 'A''; Remove-Item C:\\ -Recurse; '''"));
         let r = Reparation { id: "inconnue".into(), cible: None, description: String::new(), admin: true };
         assert!(script_windows(&r).is_none());
+    }
+
+    #[test]
+    fn installation_liste_fermee() {
+        let r = Reparation { id: "installer".into(), cible: Some("firefox".into()), description: String::new(), admin: true };
+        let s = script_windows(&r).unwrap();
+        assert!(s.contains("install --id 'Mozilla.Firefox' --exact --source winget"));
+        let r = Reparation { id: "installer".into(), cible: Some("virus.exe".into()), description: String::new(), admin: true };
+        assert!(script_windows(&r).is_none());
+        let r = Reparation { id: "mettre_a_jour".into(), cible: Some("vlc".into()), description: String::new(), admin: true };
+        assert!(script_windows(&r).unwrap().contains("upgrade --id 'VideoLAN.VLC'"));
+    }
+
+    #[test]
+    fn identifiant_rmm() {
+        let out = "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\TacticalRMM\r\n    AgentId    REG_SZ    hYqzKpFwXbLmNoPqRsTuVwXyZaBcDeFgHiJkLmNo\r\n";
+        assert_eq!(parse_reg_agent_id(out).as_deref(), Some("hYqzKpFwXbLmNoPqRsTuVwXyZaBcDeFgHiJkLmNo"));
+        assert_eq!(parse_reg_agent_id("ERREUR : clé introuvable"), None);
+        assert_eq!(parse_reg_agent_id("    AgentId    REG_SZ    a;b"), None);
     }
 
     #[test]

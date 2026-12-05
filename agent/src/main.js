@@ -367,6 +367,14 @@ async function diagnose() {
       }),
     );
     $("depan-bilan-box").classList.remove("hidden");
+    // « Appeler un humain » : seulement si l'assistance est incluse pour l'espace.
+    $("depan-humain-msg").textContent = "";
+    $("depan-humain-btn").classList.remove("hidden");
+    try {
+      $("depan-humain").classList.toggle("hidden", !(await invoke("assistance_disponible")));
+    } catch {
+      $("depan-humain").classList.add("hidden");
+    }
     msg.textContent = r.reparations.length ? "Réparations proposées : vérifiez chacune avant de cliquer « Faire »." : "";
     r.reparations.forEach((rep, i) => {
       const li = document.createElement("li");
@@ -396,6 +404,26 @@ async function diagnose() {
       li.append(t, ok, no);
       reps.append(li);
     });
+  } catch (e) {
+    if (String(e).includes("SESSION_EXPIREE")) {
+      msg.textContent = LEA_EXPIRED_MSG;
+      await onLeaExpired();
+    } else {
+      msg.textContent = String(e);
+    }
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function callHuman() {
+  const btn = $("depan-humain-btn");
+  const msg = $("depan-humain-msg");
+  btn.disabled = true;
+  msg.textContent = "Envoi au support…";
+  try {
+    msg.textContent = await invoke("assistance_appeler");
+    btn.classList.add("hidden");
   } catch (e) {
     if (String(e).includes("SESSION_EXPIREE")) {
       msg.textContent = LEA_EXPIRED_MSG;
@@ -717,6 +745,7 @@ window.addEventListener("DOMContentLoaded", () => {
   $("lea-send")?.addEventListener("click", askLea);
   $("logi-send")?.addEventListener("click", showLogi);
   $("depan-btn")?.addEventListener("click", diagnose);
+  $("depan-humain-btn")?.addEventListener("click", callHuman);
   $("logi-refresh")?.addEventListener("click", loadLogiApps);
   $("lea-mic")?.addEventListener("click", toggleMic);
   $("lea-q")?.addEventListener("keydown", (e) => {

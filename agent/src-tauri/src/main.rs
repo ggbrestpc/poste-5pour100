@@ -804,6 +804,8 @@ fn lecture_oublier() {
 
 /// Réparations proposées par Léa, en attente du clic « Faire ». En mémoire seulement.
 static DEPANNAGE: std::sync::Mutex<Vec<Option<depannage::Reparation>>> = std::sync::Mutex::new(Vec::new());
+/// Dernier diagnostic (description, bilan, réponse de Léa) : repris par « Appeler un humain ».
+static DERNIER_DIAG: std::sync::Mutex<Option<(String, String, String)>> = std::sync::Mutex::new(None);
 
 #[tauri::command]
 async fn depannage_diagnostic(app: AppHandle, description: String, adresse: Option<String>) -> Result<serde_json::Value, String> {
@@ -859,6 +861,9 @@ async fn depannage_diagnostic(app: AppHandle, description: String, adresse: Opti
     if let Ok(mut g) = DEPANNAGE.lock() {
         *g = reparations.into_iter().map(Some).collect();
     }
+    if let Ok(mut g) = DERNIER_DIAG.lock() {
+        *g = Some((description.clone(), bilan.clone(), texte.clone()));
+    }
     Ok(json!({ "bilan": lignes, "reponse": texte, "reparations": vue }))
 }
 
@@ -866,6 +871,59 @@ async fn lignes_imprimantes() -> Vec<String> {
     tauri::async_runtime::spawn_blocking(|| inventaire::printers().into_iter().map(|p| p.name).collect())
         .await
         .unwrap_or_default()
+}
+
+/// En-têtes d'une requête au nom de la personne connectée sur ce poste.
+fn session_poste(app: &AppHandle) -> Result<(String, String, String), String> {
+    let c = load_config(app);
+    let device = c.token.ok_or("Poste non relié.")?;
+    let user = user_token_get().ok_or("Connectez-vous (section Léa).")?;
+    Ok((c.server_url.trim_end_matches('/').to_string(), user, device))
+}
+
+/// « Appeler un humain » est-il inclus pour cette personne (abonnement d'assistance de l'espace) ?
+#[tauri::command]
+async fn assistance_disponible(app: AppHandle) -> bool {
+    let Ok((server, user, device)) = session_poste(&app) else { return false };
+    let r = reqwest::Client::new()
+        .get(format!("{server}/api/agent/assistance"))
+        .bearer_auth(&user)
+        .header("x-device-token", &device)
+        .timeout(Duration::from_secs(15))
+        .send()
+        .await;
+    match r {
+        Ok(r) if r.status().is_success() => r.json::<serde_json::Value>().await.ok().and_then(|v| v.get("disponible").and_then(|d| d.as_bool())).unwrap_or(false),
+        _ => false,
+    }
+}
+
+/// Envoie le dernier diagnostic au support (clic de la personne). Rien d'autre ne quitte le poste.
+#[tauri::command]
+async fn assistance_appeler(app: AppHandle) -> Result<String, String> {
+    let (description, bilan, reponse) = DERNIER_DIAG.lock().ok().and_then(|g| g.clone()).ok_or("Faites d'abord « Diagnostiquer ».")?;
+    let (server, user, device) = session_poste(&app)?;
+    let rmm = tauri::async_runtime::spawn_blocking(depannage::rmm_agent_id).await.unwrap_or(None);
+    let resp = reqwest::Client::new()
+        .post(format!("{server}/api/agent/assistance"))
+        .bearer_auth(&user)
+        .header("x-device-token", &device)
+        .json(&json!({ "description": description, "bilan": bilan, "reponseLea": reponse, "rmmAgentId": rmm }))
+        .timeout(Duration::from_secs(30))
+        .send()
+        .await
+        .map_err(|e| format!("Connexion impossible : {e}"))?;
+    if resp.status() == reqwest::StatusCode::UNAUTHORIZED {
+        lea_forget(&app);
+        return Err(SESSION_EXPIREE.to_string());
+    }
+    let ok = resp.status().is_success();
+    let data: serde_json::Value = resp.json().await.unwrap_or(json!({}));
+    if !ok {
+        return Err(data.get("error").and_then(|v| v.as_str()).unwrap_or("Envoi impossible.").to_string());
+    }
+    let n = data.get("numero").and_then(|v| v.as_i64()).unwrap_or(0);
+    Ok(format!("Demande n° {n} envoyée au support. Un technicien vous recontacte ; il pourra prendre la main sur ce poste avec votre accord."))
 }
 
 /// Fait UNE réparation du catalogue, après le clic « Faire ». Une réparation ne se fait qu'une fois.
@@ -1957,7 +2015,9 @@ fn main() {
             lecture_faire,
             lecture_oublier,
             depannage_diagnostic,
-            depannage_faire
+            depannage_faire,
+            assistance_disponible,
+            assistance_appeler
         ])
         .setup(|app| {
             // Icône de barre des tâches : afficher / fermer une séance guidée / quitter.
