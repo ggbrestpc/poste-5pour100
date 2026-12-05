@@ -5,6 +5,7 @@
 #![cfg_attr(all(not(debug_assertions), target_os = "windows"), windows_subsystem = "windows")]
 
 mod bouclier;
+mod depannage;
 mod dossiers;
 mod inventaire;
 mod lecture;
@@ -797,6 +798,142 @@ fn lecture_oublier() {
     if let Ok(mut g) = LECTURE.lock() {
         *g = None;
     }
+}
+
+// ------- « J'ai un problème » : bilan en lecture seule, Léa, réparations du catalogue -------
+
+/// Réparations proposées par Léa, en attente du clic « Faire ». En mémoire seulement.
+static DEPANNAGE: std::sync::Mutex<Vec<Option<depannage::Reparation>>> = std::sync::Mutex::new(Vec::new());
+/// Dernier diagnostic (description, bilan, réponse de Léa) : repris par « Appeler un humain ».
+static DERNIER_DIAG: std::sync::Mutex<Option<(String, String, String)>> = std::sync::Mutex::new(None);
+
+#[tauri::command]
+async fn depannage_diagnostic(app: AppHandle, description: String, adresse: Option<String>) -> Result<serde_json::Value, String> {
+    if user_token_get().is_none() {
+        return Err("Connectez-vous (section Léa) pour que votre Léa vous dépanne.".to_string());
+    }
+    let description = description.trim().to_string();
+    if description.is_empty() {
+        return Err("Décrivez votre problème en quelques mots.".to_string());
+    }
+    if description.chars().count() > 1500 {
+        return Err("Description trop longue.".to_string());
+    }
+    let page = match adresse.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
+        Some(a) => Some(depannage::url_valide(a).ok_or("Adresse de page non valable (http ou https).")?),
+        None => None,
+    };
+    if let Ok(mut g) = DEPANNAGE.lock() {
+        g.clear();
+    }
+    let c = load_config(&app);
+    let espace = witness_host(&c.server_url);
+    let esp = espace.clone();
+    let mut lignes = tauri::async_runtime::spawn_blocking(move || {
+        let mut v = depannage::bilan_systeme();
+        v.push(depannage::dns(&esp));
+        v.push(depannage::dns("www.google.com"));
+        v
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let client = reqwest::Client::new();
+    if let Ok(u) = url::Url::parse(&c.server_url) {
+        lignes.push(depannage::page(&client, &u).await);
+    }
+    if let Some(u) = &page {
+        let hote = u.host_str().unwrap_or("").to_string();
+        lignes.push(tauri::async_runtime::spawn_blocking(move || depannage::dns(&hote)).await.map_err(|e| e.to_string())?);
+        lignes.push(depannage::page(&client, u).await);
+    }
+    if load_bouclier(&app).applied.is_some() {
+        lignes.push(depannage::Ligne {
+            sujet: "Bouclier (filtrage DNS)".into(),
+            etat: "ok",
+            detail: "actif sur ce poste : il bloque les sites dangereux et peut expliquer un site bloqué".into(),
+        });
+    }
+    let bilan = depannage::texte_bilan(&lignes);
+    let reponse = lea_ask_full(app.clone(), depannage::message_pour_lea(&description, &bilan)).await?;
+    let imprimantes: Vec<String> = lignes_imprimantes().await;
+    let (texte, reparations) = depannage::extraire(&reponse, &imprimantes);
+    let vue: Vec<serde_json::Value> = reparations.iter().map(|r| json!({ "description": r.description, "admin": r.admin })).collect();
+    if let Ok(mut g) = DEPANNAGE.lock() {
+        *g = reparations.into_iter().map(Some).collect();
+    }
+    if let Ok(mut g) = DERNIER_DIAG.lock() {
+        *g = Some((description.clone(), bilan.clone(), texte.clone()));
+    }
+    Ok(json!({ "bilan": lignes, "reponse": texte, "reparations": vue }))
+}
+
+async fn lignes_imprimantes() -> Vec<String> {
+    tauri::async_runtime::spawn_blocking(|| inventaire::printers().into_iter().map(|p| p.name).collect())
+        .await
+        .unwrap_or_default()
+}
+
+/// En-têtes d'une requête au nom de la personne connectée sur ce poste.
+fn session_poste(app: &AppHandle) -> Result<(String, String, String), String> {
+    let c = load_config(app);
+    let device = c.token.ok_or("Poste non relié.")?;
+    let user = user_token_get().ok_or("Connectez-vous (section Léa).")?;
+    Ok((c.server_url.trim_end_matches('/').to_string(), user, device))
+}
+
+/// « Appeler un humain » est-il inclus pour cette personne (abonnement d'assistance de l'espace) ?
+#[tauri::command]
+async fn assistance_disponible(app: AppHandle) -> bool {
+    let Ok((server, user, device)) = session_poste(&app) else { return false };
+    let r = reqwest::Client::new()
+        .get(format!("{server}/api/agent/assistance"))
+        .bearer_auth(&user)
+        .header("x-device-token", &device)
+        .timeout(Duration::from_secs(15))
+        .send()
+        .await;
+    match r {
+        Ok(r) if r.status().is_success() => r.json::<serde_json::Value>().await.ok().and_then(|v| v.get("disponible").and_then(|d| d.as_bool())).unwrap_or(false),
+        _ => false,
+    }
+}
+
+/// Envoie le dernier diagnostic au support (clic de la personne). Rien d'autre ne quitte le poste.
+#[tauri::command]
+async fn assistance_appeler(app: AppHandle) -> Result<String, String> {
+    let (description, bilan, reponse) = DERNIER_DIAG.lock().ok().and_then(|g| g.clone()).ok_or("Faites d'abord « Diagnostiquer ».")?;
+    let (server, user, device) = session_poste(&app)?;
+    let rmm = tauri::async_runtime::spawn_blocking(depannage::rmm_agent_id).await.unwrap_or(None);
+    let resp = reqwest::Client::new()
+        .post(format!("{server}/api/agent/assistance"))
+        .bearer_auth(&user)
+        .header("x-device-token", &device)
+        .json(&json!({ "description": description, "bilan": bilan, "reponseLea": reponse, "rmmAgentId": rmm }))
+        .timeout(Duration::from_secs(30))
+        .send()
+        .await
+        .map_err(|e| format!("Connexion impossible : {e}"))?;
+    if resp.status() == reqwest::StatusCode::UNAUTHORIZED {
+        lea_forget(&app);
+        return Err(SESSION_EXPIREE.to_string());
+    }
+    let ok = resp.status().is_success();
+    let data: serde_json::Value = resp.json().await.unwrap_or(json!({}));
+    if !ok {
+        return Err(data.get("error").and_then(|v| v.as_str()).unwrap_or("Envoi impossible.").to_string());
+    }
+    let n = data.get("numero").and_then(|v| v.as_i64()).unwrap_or(0);
+    Ok(format!("Demande n° {n} envoyée au support. Un technicien vous recontacte ; il pourra prendre la main sur ce poste avec votre accord."))
+}
+
+/// Fait UNE réparation du catalogue, après le clic « Faire ». Une réparation ne se fait qu'une fois.
+#[tauri::command]
+async fn depannage_faire(index: usize) -> Result<String, String> {
+    let r = {
+        let mut g = DEPANNAGE.lock().map_err(|_| "Erreur interne.".to_string())?;
+        g.get_mut(index).and_then(Option::take).ok_or("Réparation déjà faite ou inconnue.")?
+    };
+    tauri::async_runtime::spawn_blocking(move || depannage::faire(&r)).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1876,7 +2013,11 @@ fn main() {
             lecture_logiciels,
             lecture_montrer,
             lecture_faire,
-            lecture_oublier
+            lecture_oublier,
+            depannage_diagnostic,
+            depannage_faire,
+            assistance_disponible,
+            assistance_appeler
         ])
         .setup(|app| {
             // Icône de barre des tâches : afficher / fermer une séance guidée / quitter.

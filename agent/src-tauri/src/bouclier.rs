@@ -304,7 +304,7 @@ pub fn encode_ps(script: &str) -> String {
 /// Lance le script avec l'accord administrateur (fenêtre UAC). Renvoie le code de sortie du script,
 /// ou Refused si la personne a refusé l'élévation.
 #[cfg(target_os = "windows")]
-fn win_elevated(script: &str) -> Result<i32, Outcome> {
+pub(crate) fn win_elevated(script: &str) -> Result<i32, Outcome> {
     let enc = encode_ps(script);
     let outer = format!(
         "try {{ $p = Start-Process -FilePath powershell.exe -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-EncodedCommand','{enc}'; exit $p.ExitCode }} catch {{ exit 1223 }}"
