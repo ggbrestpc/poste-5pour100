@@ -339,6 +339,75 @@ async function askLea() {
   }
 }
 
+// ------- « J'ai un problème » : bilan en lecture seule, Léa, réparations validées une par une -------
+async function diagnose() {
+  const desc = $("depan-desc").value.trim();
+  const msg = $("depan-msg");
+  const out = $("depan-answer");
+  const reps = $("depan-reps");
+  const btn = $("depan-btn");
+  if (!desc) {
+    msg.textContent = "Décrivez votre problème en quelques mots.";
+    return;
+  }
+  btn.disabled = true;
+  reps.replaceChildren();
+  out.textContent = "";
+  msg.textContent = "Bilan du poste en cours, puis Léa regarde…";
+  try {
+    const r = await invoke("depannage_diagnostic", { description: desc, adresse: $("depan-url").value.trim() || null });
+    out.textContent = r.reponse || "—";
+    speakText(r.reponse || "");
+    const icon = { ok: "✅", alerte: "⚠️", inconnu: "❔" };
+    $("depan-bilan").replaceChildren(
+      ...r.bilan.map((l) => {
+        const li = document.createElement("li");
+        li.textContent = `${icon[l.etat] || "•"} ${l.sujet} : ${l.detail}`;
+        return li;
+      }),
+    );
+    $("depan-bilan-box").classList.remove("hidden");
+    msg.textContent = r.reparations.length ? "Réparations proposées : vérifiez chacune avant de cliquer « Faire »." : "";
+    r.reparations.forEach((rep, i) => {
+      const li = document.createElement("li");
+      const t = document.createElement("span");
+      t.textContent = (rep.admin ? "🔒 " : "") + rep.description;
+      const ok = document.createElement("button");
+      ok.className = "btn";
+      ok.type = "button";
+      ok.textContent = "Faire";
+      const no = document.createElement("button");
+      no.className = "btn ghost";
+      no.type = "button";
+      no.textContent = "Ignorer";
+      ok.addEventListener("click", async () => {
+        ok.disabled = no.disabled = true;
+        try {
+          t.textContent = await invoke("depannage_faire", { index: i });
+          li.classList.add("fait");
+        } catch (e) {
+          t.textContent = `${rep.description} — ${e}`;
+          li.classList.add("echec");
+        }
+        ok.remove();
+        no.remove();
+      });
+      no.addEventListener("click", () => li.remove());
+      li.append(t, ok, no);
+      reps.append(li);
+    });
+  } catch (e) {
+    if (String(e).includes("SESSION_EXPIREE")) {
+      msg.textContent = LEA_EXPIRED_MSG;
+      await onLeaExpired();
+    } else {
+      msg.textContent = String(e);
+    }
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 // ------- Dictée au micro (best-effort : dépend du moteur de la webview) -------
 let micRec = null;
 function toggleMic() {
@@ -647,6 +716,7 @@ window.addEventListener("DOMContentLoaded", () => {
   });
   $("lea-send")?.addEventListener("click", askLea);
   $("logi-send")?.addEventListener("click", showLogi);
+  $("depan-btn")?.addEventListener("click", diagnose);
   $("logi-refresh")?.addEventListener("click", loadLogiApps);
   $("lea-mic")?.addEventListener("click", toggleMic);
   $("lea-q")?.addEventListener("keydown", (e) => {

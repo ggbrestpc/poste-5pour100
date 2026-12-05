@@ -100,6 +100,18 @@
           </div>
         </details>
 
+        <details class="depan" id="depan">
+          <summary><strong>🛠️ J'ai un problème</strong> <span class="muted">(Léa vous dépanne)</span></summary>
+          <p class="muted small">Décrivez ce qui ne va pas (impression, page web, logiciel, réglage…). Le poste fait un bilan sans rien changer, puis Léa explique et propose des réparations. Rien n'est fait sans votre clic « Faire » ; 🔒 = Windows demandera l'accord administrateur.</p>
+          <textarea id="depan-desc" rows="3" maxlength="1500" placeholder="Ex. : je n'arrive plus à imprimer, la page de la banque ne s'ouvre pas…"></textarea>
+          <input id="depan-url" type="text" maxlength="500" placeholder="Adresse de la page qui ne marche pas (facultatif)" />
+          <button id="depan-btn" class="btn" type="button">Diagnostiquer</button>
+          <p id="depan-msg" class="muted small"></p>
+          <p id="depan-answer" class="depan-answer"></p>
+          <ul id="depan-reps" class="logi-gestes"></ul>
+          <details id="depan-bilan-box" class="hidden"><summary class="muted small">Bilan du poste</summary><ul id="depan-bilan" class="secu-list"></ul></details>
+        </details>
+
         <details class="secu" id="secu">
           <summary><strong>Sécurité de ce poste</strong> <span class="muted" id="secu-score"></span></summary>
           <p class="muted">Bilan en lecture seule, fait chaque jour : l'agent constate, il ne change rien. Il est aussi visible par l'administrateur dans l'espace (Agent de bureau).</p>

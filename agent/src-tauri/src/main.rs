@@ -5,6 +5,7 @@
 #![cfg_attr(all(not(debug_assertions), target_os = "windows"), windows_subsystem = "windows")]
 
 mod bouclier;
+mod depannage;
 mod dossiers;
 mod inventaire;
 mod lecture;
@@ -797,6 +798,84 @@ fn lecture_oublier() {
     if let Ok(mut g) = LECTURE.lock() {
         *g = None;
     }
+}
+
+// ------- « J'ai un problème » : bilan en lecture seule, Léa, réparations du catalogue -------
+
+/// Réparations proposées par Léa, en attente du clic « Faire ». En mémoire seulement.
+static DEPANNAGE: std::sync::Mutex<Vec<Option<depannage::Reparation>>> = std::sync::Mutex::new(Vec::new());
+
+#[tauri::command]
+async fn depannage_diagnostic(app: AppHandle, description: String, adresse: Option<String>) -> Result<serde_json::Value, String> {
+    if user_token_get().is_none() {
+        return Err("Connectez-vous (section Léa) pour que votre Léa vous dépanne.".to_string());
+    }
+    let description = description.trim().to_string();
+    if description.is_empty() {
+        return Err("Décrivez votre problème en quelques mots.".to_string());
+    }
+    if description.chars().count() > 1500 {
+        return Err("Description trop longue.".to_string());
+    }
+    let page = match adresse.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
+        Some(a) => Some(depannage::url_valide(a).ok_or("Adresse de page non valable (http ou https).")?),
+        None => None,
+    };
+    if let Ok(mut g) = DEPANNAGE.lock() {
+        g.clear();
+    }
+    let c = load_config(&app);
+    let espace = witness_host(&c.server_url);
+    let esp = espace.clone();
+    let mut lignes = tauri::async_runtime::spawn_blocking(move || {
+        let mut v = depannage::bilan_systeme();
+        v.push(depannage::dns(&esp));
+        v.push(depannage::dns("www.google.com"));
+        v
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let client = reqwest::Client::new();
+    if let Ok(u) = url::Url::parse(&c.server_url) {
+        lignes.push(depannage::page(&client, &u).await);
+    }
+    if let Some(u) = &page {
+        let hote = u.host_str().unwrap_or("").to_string();
+        lignes.push(tauri::async_runtime::spawn_blocking(move || depannage::dns(&hote)).await.map_err(|e| e.to_string())?);
+        lignes.push(depannage::page(&client, u).await);
+    }
+    if load_bouclier(&app).applied.is_some() {
+        lignes.push(depannage::Ligne {
+            sujet: "Bouclier (filtrage DNS)".into(),
+            etat: "ok",
+            detail: "actif sur ce poste : il bloque les sites dangereux et peut expliquer un site bloqué".into(),
+        });
+    }
+    let bilan = depannage::texte_bilan(&lignes);
+    let reponse = lea_ask_full(app.clone(), depannage::message_pour_lea(&description, &bilan)).await?;
+    let imprimantes: Vec<String> = lignes_imprimantes().await;
+    let (texte, reparations) = depannage::extraire(&reponse, &imprimantes);
+    let vue: Vec<serde_json::Value> = reparations.iter().map(|r| json!({ "description": r.description, "admin": r.admin })).collect();
+    if let Ok(mut g) = DEPANNAGE.lock() {
+        *g = reparations.into_iter().map(Some).collect();
+    }
+    Ok(json!({ "bilan": lignes, "reponse": texte, "reparations": vue }))
+}
+
+async fn lignes_imprimantes() -> Vec<String> {
+    tauri::async_runtime::spawn_blocking(|| inventaire::printers().into_iter().map(|p| p.name).collect())
+        .await
+        .unwrap_or_default()
+}
+
+/// Fait UNE réparation du catalogue, après le clic « Faire ». Une réparation ne se fait qu'une fois.
+#[tauri::command]
+async fn depannage_faire(index: usize) -> Result<String, String> {
+    let r = {
+        let mut g = DEPANNAGE.lock().map_err(|_| "Erreur interne.".to_string())?;
+        g.get_mut(index).and_then(Option::take).ok_or("Réparation déjà faite ou inconnue.")?
+    };
+    tauri::async_runtime::spawn_blocking(move || depannage::faire(&r)).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1876,7 +1955,9 @@ fn main() {
             lecture_logiciels,
             lecture_montrer,
             lecture_faire,
-            lecture_oublier
+            lecture_oublier,
+            depannage_diagnostic,
+            depannage_faire
         ])
         .setup(|app| {
             // Icône de barre des tâches : afficher / fermer une séance guidée / quitter.

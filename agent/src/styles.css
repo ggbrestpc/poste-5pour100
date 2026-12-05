@@ -113,3 +113,7 @@ details input { margin-top: 8px; width: 100%; }
 .logi-gestes li.fait span { color: #2e7d32; }
 .logi-gestes li.echec span { color: #c62828; }
 .logi-lu { max-height: 180px; overflow: auto; white-space: pre-wrap; font-size: 11px; }
+
+/* J'ai un problème */
+.depan textarea, .depan input { width: 100%; box-sizing: border-box; margin: 4px 0; }
+.depan-answer { white-space: pre-wrap; }

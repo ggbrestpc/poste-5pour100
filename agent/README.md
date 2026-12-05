@@ -134,6 +134,24 @@ est affiché en clair et ne se fait qu'après un clic « Faire ».
 - macOS : autoriser « Poste 5pour100 » dans Réglages › Confidentialité et sécurité › Accessibilité.
 - Essai réel : `AD_BIN=… AD_APP=… cargo test essai_reel -- --ignored --nocapture`.
 
+## J'ai un problème : assistance avec Léa (0.7.0)
+
+Section « 🛠️ J'ai un problème » : la personne décrit sa panne (et, si besoin, l'adresse de la page
+qui ne marche pas). Le poste fait un bilan **en lecture seule** (imprimantes, service et file
+d'impression, disque, erreurs du système sur 24 h, DNS et accès à l'espace, page signalée, Bouclier)
+et l'envoie à SA Léa. Léa explique et ne peut proposer **que** des réparations du catalogue de
+`depannage.rs` (jamais de commande inventée), chacune faite après un clic « Faire » :
+
+| Réparation | Windows | macOS / Linux |
+|---|---|---|
+| Vider la file d'impression | 🔒 UAC (arrêt du spouleur, purge, relance) | `cancel -a` (ses documents) |
+| Relancer le service d'impression | 🔒 UAC | — |
+| Imprimante par défaut (installée) | utilisateur | `lpoptions -d` |
+| Vider le cache DNS | 🔒 UAC | — |
+| Ouvrir un écran de réglages (liste fermée) | `ms-settings:` | macOS : Réglages Système |
+
+Bilan réel : `cargo test bilan_reel -- --ignored --nocapture`.
+
 ## Sécurité de l'agent
 
 L'agent applique plusieurs protections (durcissement « P0/P1 ») :
