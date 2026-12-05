@@ -7,6 +7,7 @@
 mod bouclier;
 mod dossiers;
 mod inventaire;
+mod lecture;
 mod posture;
 
 use std::path::{Path, PathBuf};
@@ -728,6 +729,74 @@ async fn lea_ask_full(app: AppHandle, message: String) -> Result<String, String>
         out = "—".to_string();
     }
     Ok(out)
+}
+
+// ------- Montrer un logiciel à Léa (lecture, puis gestes validés un par un) -------
+
+/// Dernière lecture et gestes proposés par Léa, en attente du clic « Faire » de la personne.
+/// Gardés en mémoire seulement (jamais sur disque) et effacés à chaque nouvelle lecture.
+static LECTURE: std::sync::Mutex<Option<(lecture::Lu, Vec<Option<lecture::Geste>>)>> = std::sync::Mutex::new(None);
+
+fn lecteur(app: &AppHandle) -> Option<PathBuf> {
+    lecture::trouver(app.path().resource_dir().ok())
+}
+
+#[tauri::command]
+fn lecture_disponible(app: AppHandle) -> bool {
+    lecteur(&app).is_some()
+}
+
+#[tauri::command]
+async fn lecture_logiciels(app: AppHandle) -> Result<Vec<String>, String> {
+    let bin = lecteur(&app).ok_or("Lecteur de logiciels absent de cette version.")?;
+    tauri::async_runtime::spawn_blocking(move || lecture::logiciels(&bin)).await.map_err(|e| e.to_string())?
+}
+
+/// Lit le logiciel choisi par la personne, l'envoie à SA Léa avec sa question, et garde les
+/// gestes proposés (vérifiés) en attente de son accord.
+#[tauri::command]
+async fn lecture_montrer(app: AppHandle, logiciel: String, question: String) -> Result<serde_json::Value, String> {
+    if user_token_get().is_none() {
+        return Err("Connectez-vous (section Léa) pour montrer un logiciel à votre Léa.".to_string());
+    }
+    if question.chars().count() > 1500 {
+        return Err("Question trop longue.".to_string());
+    }
+    let bin = lecteur(&app).ok_or("Lecteur de logiciels absent de cette version.")?;
+    let nom = logiciel.clone();
+    let lu = tauri::async_runtime::spawn_blocking(move || lecture::lire(&bin, &nom)).await.map_err(|e| e.to_string())??;
+    if let Ok(mut g) = LECTURE.lock() {
+        *g = None;
+    }
+    let reponse = lea_ask_full(app.clone(), lecture::message_pour_lea(&question, &lu)).await?;
+    let (texte, gestes) = lecture::extraire_gestes(&reponse, &lu);
+    let vue: Vec<serde_json::Value> = gestes.iter().map(|g| json!({ "description": g.description })).collect();
+    let lu_texte = lu.texte.trim_end().to_string();
+    if let Ok(mut g) = LECTURE.lock() {
+        *g = Some((lu, gestes.into_iter().map(Some).collect()));
+    }
+    Ok(json!({ "lu": lu_texte, "reponse": texte, "gestes": vue }))
+}
+
+/// Fait UN geste proposé, après le clic « Faire » de la personne. Un geste ne se fait qu'une fois.
+#[tauri::command]
+async fn lecture_faire(app: AppHandle, index: usize) -> Result<String, String> {
+    let geste = {
+        let mut g = LECTURE.lock().map_err(|_| "Erreur interne.".to_string())?;
+        let (_, gestes) = g.as_mut().ok_or("Aucun geste en attente.")?;
+        gestes.get_mut(index).and_then(Option::take).ok_or("Geste déjà fait ou inconnu.")?
+    };
+    let bin = lecteur(&app).ok_or("Lecteur de logiciels absent de cette version.")?;
+    let d = geste.description.clone();
+    tauri::async_runtime::spawn_blocking(move || lecture::faire(&bin, &geste)).await.map_err(|e| e.to_string())??;
+    Ok(format!("Fait : {d}"))
+}
+
+#[tauri::command]
+fn lecture_oublier() {
+    if let Ok(mut g) = LECTURE.lock() {
+        *g = None;
+    }
 }
 
 #[tauri::command]
@@ -1802,7 +1871,12 @@ fn main() {
             dossiers_list,
             dossier_connect,
             dossier_disconnect,
-            lea_check
+            lea_check,
+            lecture_disponible,
+            lecture_logiciels,
+            lecture_montrer,
+            lecture_faire,
+            lecture_oublier
         ])
         .setup(|app| {
             // Icône de barre des tâches : afficher / fermer une séance guidée / quitter.

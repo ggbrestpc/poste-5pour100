@@ -118,6 +118,22 @@ Chaque tâche est **acquittée** au serveur (succès ou erreur), et rejouée en 
 Les tâches déjà exécutées sont mémorisées (`processed.json`) : si un acquittement se perd et que le
 serveur renvoie la tâche, elle est **ré-acquittée sans être rejouée** (idempotence).
 
+## Montrer un logiciel à Léa (0.7.0)
+
+Section « Montrer un logiciel à Léa » (visible une fois connecté à sa Léa) : la personne choisit un
+logiciel ouvert (comptabilité, caisse…), l'agent lit ce que sa fenêtre affiche et l'envoie à SA Léa
+avec sa question. Léa peut proposer des gestes (cliquer, écrire, choisir, cocher, décocher) : chacun
+est affiché en clair et ne se fait qu'après un clic « Faire ».
+
+- Lecteur : [agent-desktop](https://github.com/vercel-labs/agent-desktop) (Vercel Labs, Apache-2.0),
+  livré dans `src-tauri/lecteur/` par la CI (version et SHA-256 figés). Sans lui, la section est cachée.
+- Rien n'est lu ni fait à la demande de l'espace : tout part d'un clic sur le poste, et la réponse
+  revient dans la même connexion chiffrée.
+- Gestes limités à une liste fermée, seulement sur un élément de la dernière lecture, sans prise de
+  la souris ni du clavier (`--headed` jamais utilisé), un clic par geste.
+- macOS : autoriser « Poste 5pour100 » dans Réglages › Confidentialité et sécurité › Accessibilité.
+- Essai réel : `AD_BIN=… AD_APP=… cargo test essai_reel -- --ignored --nocapture`.
+
 ## Sécurité de l'agent
 
 L'agent applique plusieurs protections (durcissement « P0/P1 ») :

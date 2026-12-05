@@ -1,0 +1,4 @@
+Lecteur de logiciels (agent-desktop, Vercel Labs, licence Apache-2.0 : https://github.com/vercel-labs/agent-desktop).
+Les exécutables sont déposés ici par la compilation des installeurs (.github/workflows/agent-release.yml),
+version et empreintes SHA-256 figées. Ils ne sont pas versionnés dans le dépôt.
+Sans eux, l'agent fonctionne normalement : la section « Montrer un logiciel à Léa » reste simplement cachée.

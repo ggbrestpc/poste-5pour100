@@ -50,6 +50,46 @@ jobs:
       - name: Générer les icônes depuis logo.png
         run: npx --yes @tauri-apps/cli@^2 icon agent/logo.png --output agent/src-tauri/icons
 
+      # Lecteur de logiciels (« Montrer un logiciel à Léa ») : agent-desktop de Vercel Labs
+      # (Apache-2.0), version et empreintes SHA-256 figées (checksums.txt de la version v1.4.0).
+      # Pour changer de version : mettre à jour AD_VERSION et les trois empreintes.
+      - name: Lecteur de logiciels (agent-desktop)
+        shell: bash
+        env:
+          AD_VERSION: "1.4.0"
+          SHA_MAC_ARM: 39f611c44c6e1b3619356bc081f535030b3e096df7e8a39994eb9667417a6fb2
+          SHA_MAC_INTEL: 4ebddfbb7f0bb46d6ae08a46f30a02a14943cef0a6bbdefcc5aa9508018c59f6
+          SHA_WIN: d06458d3780ff3e39816940d863e3e81cb3b5150ce35d9da482b36f0f832dcad
+          SHA_LINUX: f602cc8c33374a99bdb03d9af3ebe1abc36b0216d18c6914cb780960139cf6f3
+        run: |
+          set -euo pipefail
+          DEST=agent/src-tauri/lecteur
+          base="https://github.com/vercel-labs/agent-desktop/releases/download/v${AD_VERSION}"
+          get() { # $1 = cible, $2 = empreinte attendue, $3 = dossier
+            local f="agent-desktop-v${AD_VERSION}-$1.tar.gz"
+            curl -fsSL -o "$f" "$base/$f"
+            echo "$2  $f" | shasum -a 256 -c -
+            mkdir -p "$3" && tar -xzf "$f" -C "$3"
+          }
+          case "${{ runner.os }}" in
+            macOS)
+              get aarch64-apple-darwin "$SHA_MAC_ARM" ad-arm
+              get x86_64-apple-darwin "$SHA_MAC_INTEL" ad-intel
+              # Application universelle : un seul exécutable pour Intel et Apple Silicon.
+              for b in agent-desktop agent-desktop-macos-helper; do
+                lipo -create "ad-arm/$b" "ad-intel/$b" -output "$DEST/$b"
+                chmod 755 "$DEST/$b"
+              done ;;
+            Windows)
+              get x86_64-pc-windows-msvc "$SHA_WIN" ad-win
+              cp ad-win/agent-desktop.exe "$DEST/" ;;
+            Linux)
+              get x86_64-unknown-linux-gnu "$SHA_LINUX" ad-linux
+              cp ad-linux/agent-desktop ad-linux/agent-desktop-linux-clipboard-owner "$DEST/"
+              chmod 755 "$DEST"/agent-desktop* ;;
+          esac
+          ls -l "$DEST"
+
       - name: Compiler et publier
         uses: tauri-apps/tauri-action@v0
         env:
