@@ -169,6 +169,109 @@ async function refreshLeaAuth() {
   if (logged && $("lea-user")) $("lea-user").textContent = leaUser;
   if ($("lea-mode")) $("lea-mode").textContent = logged ? "— votre Léa complète" : "(réponses publiques)";
   if ($("lea-q")) $("lea-q").placeholder = logged ? "Demandez à Léa…" : "Question (infos publiques)…";
+  await refreshLogi(logged);
+}
+
+// ------- Montrer un logiciel à Léa (lecture, puis gestes faits un par un après « Faire ») -------
+let logiDispo = null;
+async function refreshLogi(logged) {
+  const box = $("logi");
+  if (!box) return;
+  if (logiDispo === null) {
+    try {
+      logiDispo = await invoke("lecture_disponible");
+    } catch {
+      logiDispo = false;
+    }
+  }
+  const show = !!logged && logiDispo;
+  box.classList.toggle("hidden", !show);
+  if (!show) {
+    try { await invoke("lecture_oublier"); } catch {}
+    $("logi-gestes").replaceChildren();
+    return;
+  }
+  await loadLogiApps();
+}
+
+async function loadLogiApps() {
+  const sel = $("logi-app");
+  const msg = $("logi-msg");
+  const prev = sel.value;
+  try {
+    const apps = await invoke("lecture_logiciels");
+    const opts = [new Option("Choisir un logiciel ouvert…", "")];
+    for (const a of apps) opts.push(new Option(a, a));
+    sel.replaceChildren(...opts);
+    if (prev && apps.includes(prev)) sel.value = prev;
+    msg.textContent = "";
+  } catch (e) {
+    msg.textContent = String(e);
+  }
+}
+
+async function showLogi() {
+  const app = $("logi-app").value;
+  const msg = $("logi-msg");
+  const list = $("logi-gestes");
+  if (!app) {
+    msg.textContent = "Choisissez d'abord le logiciel à montrer.";
+    return;
+  }
+  const out = $("lea-answer");
+  const btn = $("logi-send");
+  btn.disabled = true;
+  list.replaceChildren();
+  msg.textContent = `Lecture de « ${app} »…`;
+  out.textContent = "Léa réfléchit…";
+  try {
+    const r = await invoke("lecture_montrer", { logiciel: app, question: $("lea-q").value.trim() });
+    out.textContent = r.reponse || "—";
+    speakText(r.reponse || "");
+    $("logi-lu").textContent = r.lu || "";
+    $("logi-lu-box").classList.remove("hidden");
+    msg.textContent = r.gestes.length
+      ? "Léa propose ces gestes. Vérifiez chacun avant de cliquer « Faire »."
+      : "";
+    r.gestes.forEach((g, i) => {
+      const li = document.createElement("li");
+      const t = document.createElement("span");
+      t.textContent = g.description;
+      const ok = document.createElement("button");
+      ok.className = "btn";
+      ok.type = "button";
+      ok.textContent = "Faire";
+      const no = document.createElement("button");
+      no.className = "btn ghost";
+      no.type = "button";
+      no.textContent = "Ignorer";
+      ok.addEventListener("click", async () => {
+        ok.disabled = no.disabled = true;
+        try {
+          t.textContent = await invoke("lecture_faire", { index: i });
+          li.classList.add("fait");
+        } catch (e) {
+          t.textContent = `${g.description} — ${e}`;
+          li.classList.add("echec");
+        }
+        ok.remove();
+        no.remove();
+      });
+      no.addEventListener("click", () => li.remove());
+      li.append(t, ok, no);
+      list.append(li);
+    });
+  } catch (e) {
+    if (String(e).includes("SESSION_EXPIREE")) {
+      out.textContent = LEA_EXPIRED_MSG;
+      await onLeaExpired();
+    } else {
+      out.textContent = "";
+      msg.textContent = String(e);
+    }
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 async function doLeaLogin() {
@@ -543,6 +646,8 @@ window.addEventListener("DOMContentLoaded", () => {
     invoke("open_space_browser", { path: "/bureau" });
   });
   $("lea-send")?.addEventListener("click", askLea);
+  $("logi-send")?.addEventListener("click", showLogi);
+  $("logi-refresh")?.addEventListener("click", loadLogiApps);
   $("lea-mic")?.addEventListener("click", toggleMic);
   $("lea-q")?.addEventListener("keydown", (e) => {
     if (e.key === "Enter") askLea();

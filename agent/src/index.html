@@ -83,6 +83,21 @@
             <button id="lea-mic" class="btn ghost" type="button" title="Parler" aria-label="Dicter la question">🎤</button>
             <button id="lea-send" class="btn">Demander</button>
           </div>
+
+          <!-- Montrer un logiciel à Léa : la personne choisit le logiciel, Léa lit puis propose des gestes,
+               chacun fait seulement après le clic « Faire ». Caché si non connecté ou lecteur absent. -->
+          <div id="logi" class="logi hidden">
+            <p><strong>Montrer un logiciel à Léa</strong></p>
+            <p class="muted small">Ouvrez la fenêtre du logiciel (comptabilité, caisse…), choisissez-le puis posez votre question ci-dessus. Léa lit ce qu'il affiche à cet instant. Si elle propose des gestes, rien n'est fait tant que vous ne cliquez pas « Faire ».</p>
+            <div class="row">
+              <select id="logi-app" aria-label="Logiciel à montrer"><option value="">Choisir un logiciel ouvert…</option></select>
+              <button id="logi-refresh" class="btn ghost" type="button" title="Rafraîchir la liste">↻</button>
+              <button id="logi-send" class="btn" type="button">Montrer à Léa</button>
+            </div>
+            <p id="logi-msg" class="muted small"></p>
+            <ul id="logi-gestes" class="logi-gestes"></ul>
+            <details id="logi-lu-box" class="hidden"><summary class="muted small">Ce que Léa a lu</summary><pre id="logi-lu" class="logi-lu"></pre></details>
+          </div>
         </details>
 
         <details class="secu" id="secu">

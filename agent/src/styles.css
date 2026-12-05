@@ -103,3 +103,13 @@ details input { margin-top: 8px; width: 100%; }
 .share { border-top: 1px solid var(--line); padding-top: 8px; }
 .share p { margin: 0 0 6px; }
 .share select { flex: 0 0 auto; padding: 8px; border-radius: 10px; border: 1px solid var(--line); background: transparent; color: var(--text); }
+
+/* Montrer un logiciel à Léa */
+.logi { margin-top: 10px; border-top: 1px solid rgba(127,127,127,.25); padding-top: 8px; }
+.logi select { flex: 1; min-width: 0; }
+.logi-gestes { list-style: none; padding: 0; margin: 6px 0; }
+.logi-gestes li { display: flex; gap: 6px; align-items: center; padding: 4px 0; }
+.logi-gestes li span { flex: 1; }
+.logi-gestes li.fait span { color: #2e7d32; }
+.logi-gestes li.echec span { color: #c62828; }
+.logi-lu { max-height: 180px; overflow: auto; white-space: pre-wrap; font-size: 11px; }
