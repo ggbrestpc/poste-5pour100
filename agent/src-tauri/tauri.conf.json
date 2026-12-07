@@ -43,6 +43,9 @@
     ],
     "category": "Productivity",
     "shortDescription": "Agent de bureau 5pour100",
-    "longDescription": "Relie cet ordinateur à votre espace 5pour100 : impression de billets, notifications, partage de fichiers en classe et émargement hors-ligne."
+    "longDescription": "Relie cet ordinateur à votre espace 5pour100 : impression de billets, notifications, partage de fichiers en classe et émargement hors-ligne.",
+    "windows": {
+      "nsis": { "installerHooks": "./windows/installer-hooks.nsh" }
+    }
   }
 }
