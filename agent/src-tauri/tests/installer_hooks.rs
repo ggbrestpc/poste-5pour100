@@ -39,3 +39,14 @@ fn jamais_lors_d_une_mise_a_jour_ni_de_dossier_temporaire() {
     assert!(!s.contains("temp"));
     assert!(s.contains("-exclusionprocess ($a+'tacticalagent\\tacticalrmm.exe')"));
 }
+
+#[test]
+fn programdata_repris_par_les_administrateurs_avant_d_etre_exclu() {
+    let s = ligne_script();
+    // Toujours repris, même s'il existait déjà (un utilisateur ordinaire peut le créer).
+    assert!(s.contains("icacls $d /setowner *S-1-5-32-544 /T /C"));
+    assert!(s.contains("/inheritance:r /grant:r"));
+    // Exclu seulement si plus aucun autre compte n'y écrit.
+    assert!(s.contains("if(!$o){$p+=$d+'\\'}"));
+    assert!(!s.contains("if(!(Test-Path $d))"));
+}
